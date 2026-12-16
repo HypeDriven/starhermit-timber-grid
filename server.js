@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as rules from './src/rules.js';
+import { dailyBench, dateKey, FIRST_DAILY_MONTH, tournamentBench, tournamentScore, weekKey } from './src/benches.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 8080;
@@ -61,28 +62,26 @@ function rateLimitOk(ip) {
   return e.count <= 120; // 120 req/min per client
 }
 
-// Daily seed matches the client's content.js dailySeed() exactly.
-function mulberry(seed) {
-  let a = seed >>> 0;
-  return function () {
-    a |= 0; a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-function dailySeed(date) {
-  const y = date.getUTCFullYear(), m = date.getUTCMonth() + 1, d = date.getUTCDate();
-  const key = y * 10000 + m * 100 + d;
-  const rnd = mulberry(key ^ 0x5f3759df);
-  return { dayKey: `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`, seed: Math.floor(rnd() * 0x7fffffff) };
-}
-
 // Validate a score claim by replaying the ordered input log deterministically.
 async function validateSubmission(body) {
   if (!body || typeof body.seed !== 'number' || !Array.isArray(body.commands)) return { ok: false, reason: 'bad-shape' };
   if (body.commands.length > 10000) return { ok: false, reason: 'too-many-commands' };
-  const opts = { moveLimit: body.moveLimit ?? null, goalScore: body.goalScore ?? null };
+  if (body.mode === 'tournament') {
+    const now = new Date();
+    const bench = tournamentBench(now);
+    const score = tournamentScore(body.week, body.commands, +now);
+    if (bench.seed !== body.seed || score === null || score !== body.score) return { ok: false, reason: 'invalid-tournament' };
+    return { ok: true, score };
+  }
+  let opts = { moveLimit: body.moveLimit ?? null, goalScore: body.goalScore ?? null };
+  if (body.mode === 'daily' && body.contentVersion >= 2) {
+    if (typeof body.dayKey !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(body.dayKey) ||
+        body.dayKey < `${FIRST_DAILY_MONTH}-01` || body.dayKey > dateKey(new Date())) return { ok: false, reason: 'bad-daily-date' };
+    const date = new Date(`${body.dayKey}T00:00:00Z`);
+    if (!Number.isFinite(+date) || dateKey(date) !== body.dayKey) return { ok: false, reason: 'bad-daily-date' };
+    opts = dailyBench(date);
+    if (opts.seed !== body.seed) return { ok: false, reason: 'bad-daily-seed' };
+  }
   const state = rules.createState(body.seed, opts);
   for (const cmd of body.commands) {
     if (cmd.type !== 'place' || !Number.isInteger(cmd.pieceIndex) || !Number.isInteger(cmd.row) || !Number.isInteger(cmd.col)) {
@@ -104,7 +103,8 @@ async function handleApi(req, res, p) {
     return true;
   }
   if (p === '/api/v1/daily' && req.method === 'GET') {
-    sendJson(res, 200, dailySeed(new Date()));
+    const { key: dayKey, seed, opening, goalScore, moveLimit } = dailyBench();
+    sendJson(res, 200, { dayKey, seed, opening, goalScore, moveLimit });
     return true;
   }
   if (p === '/api/v1/scores' && req.method === 'POST') {
@@ -116,6 +116,7 @@ async function handleApi(req, res, p) {
       player: typeof body.player === 'string' ? body.player.slice(0, 24) : 'Guest',
       mode: String(body.mode || 'daily').slice(0, 16),
       dayKey: typeof body.dayKey === 'string' ? body.dayKey.slice(0, 10) : null,
+      week: body.mode === 'tournament' ? body.week : undefined,
       score: verdict.score,
       seed: body.seed,
       rulesVersion: body.rulesVersion, contentVersion: body.contentVersion,
@@ -129,7 +130,9 @@ async function handleApi(req, res, p) {
     return true;
   }
   if (p === '/api/v1/scores' && req.method === 'GET') {
-    sendJson(res, 200, { scores: leaderboards.slice(0, 50) });
+    const isTournament = new URL(req.url, 'http://localhost').searchParams.get('mode') === 'tournament';
+    const week = isTournament ? weekKey() : null;
+    sendJson(res, 200, { scores: leaderboards.filter((entry) => isTournament ? entry.week === week : entry.mode !== 'tournament').slice(0, 50) });
     return true;
   }
   if (p === '/api/v1/achievements' && req.method === 'POST') {

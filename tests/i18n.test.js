@@ -32,6 +32,8 @@ for (const d of content.PRACTICE_DIFFICULTIES) { used.add('pr' + cap(d.id)); use
 for (const k of ['tutPlace', 'tutClear', 'tutCombo']) { used.add(k + 'Title'); used.add(k + 'Text'); }
 for (const k of ['achFirstClear', 'achComboMaster', 'achStreakWeek', 'achJourney20', 'achMarathon']) { used.add(k); used.add(k + 'Desc'); }
 for (const k of ['easy', 'medium', 'hard', 'journey', 'daily', 'challenge', 'practice', 'learn', 'syncSaving', 'syncSynced', 'syncError']) used.add(k);
+for (const k of ['winterBenches', 'springBenches', 'summerBenches', 'autumnBenches', 'clearRows', 'clearColumns', 'clearRegions',
+  'clearCombo', 'friendsBoard', 'globalBoard', 'boardUnavailable', 'noBenchScores', 'boardLoading']) used.add(k);
 const vars = (s) => [...String(s).matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(',');
 
 test('ships the nine StarHermit locales plus zh', () => assert.deepEqual(Object.keys(STRINGS).sort(), [...ALL].sort()));

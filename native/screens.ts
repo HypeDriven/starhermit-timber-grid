@@ -27,13 +27,14 @@ import * as ui from "starhermit:ui";
 import { requestSignIn } from "starhermit:platform";
 import * as rules from "../src/rules.js";
 import * as content from "../src/content.js";
+import { dailyBench, dailyMonth, dateKey, FIRST_DAILY_MONTH, seasonalSeries, tournamentBench, WEEKLY_BENCH_COUNT, weekKey, weeklyBench } from "../src/benches.js";
 import * as platform from "./platform.ts";
 import * as render from "./render.ts";
 import { t, ts } from "./i18n.ts";
 import {
-  activeTheme, app, doUndo, endToTitle, fitBoard, loadDailySnapshot, objectiveText, pauseGame, playAgain,
+  activeTheme, app, clearGoalText, doUndo, endToTitle, fitBoard, loadDailySnapshot, objectiveText, pauseGame, playAgain,
   reasonText, restartRound, resumeDaily, resumeGame, selectPiece, setSetting, setupDaily, setupJourney,
-  show, showHint, showModeSelect, showScores, showTitle, startChallenge, startDaily, startJourney, startLearn,
+  show, showHint, showModeSelect, showScores, showTitle, showTournament, startBench, startChallenge, startDaily, startJourney, startLearn, startTournament,
   startPractice, toast, trayPress, tutText, tutTitle,
 } from "./main.ts";
 
@@ -41,7 +42,12 @@ export type LbLine = { key: string; vars?: Record<string, string | number> } | n
 export type Overlay =
   | { kind: "title" }
   | { kind: "modes" }
-  | { kind: "setup"; setup: "journey" | "daily"; stage?: number }
+  | { kind: "setup"; setup: "journey"; stage?: number }
+  | { kind: "calendar"; month: string }
+  | { kind: "benchSetup"; mode: "daily" | "weekly" | "seasonal"; bench: ReturnType<typeof dailyBench>; title: string; back: Overlay }
+  | { kind: "weekly"; page: number }
+  | { kind: "seasonal" }
+  | { kind: "tournament"; friendsOnly: boolean; back: Overlay | null }
   | { kind: "practice" }
   | { kind: "challenge" }
   | { kind: "scores"; back: Overlay | null }
@@ -251,7 +257,7 @@ function drawScreensImmediate(): void {
       }, { style: "rail", spacing: 9.6, width: railW });
     }
     const actions = (): void => {
-      if (chipButton(t("hint"), "btn-hint")) { showHint(); ui.setFocus(null); }
+      if (mode !== "tournament" && chipButton(t("hint"), "btn-hint")) { showHint(); ui.setFocus(null); }
       if (app.session?.allowUndo && chipButton(t("undo"), "btn-undo")) { doUndo(); ui.setFocus(null); }
       if (chipButton(t("fitBoard"), "btn-fit")) { fitBoard(); ui.setFocus(null); }
     };
@@ -305,6 +311,16 @@ function keysText(): string {
   });
 }
 
+function changeMonth(month: string, delta: number): string {
+  const date = new Date(`${month}-01T00:00:00Z`);
+  date.setUTCMonth(date.getUTCMonth() + delta);
+  return dateKey(date).slice(0, 7);
+}
+
+function clearBadge(mode: string, key: string): string {
+  return app.progression.benchClears[`${mode}:${key}`] ? " ✓" : "";
+}
+
 function drawOverlay(L: Layout): void {
   const o = app.overlay;
   if (!o) { openedAt.clear(); return; }
@@ -312,14 +328,13 @@ function drawOverlay(L: Layout): void {
   switch (o.kind) {
     case "title": {
       const prog = app.progression;
-      const daily = content.dailySeed(new Date());
-      const dailyDone = !!prog.bests[`daily:${daily.dayKey}`];
+      const dailyDone = clearBadge("daily", dateKey(platform.currentDate()));
       const resumeSnap = loadDailySnapshot();
       card("title", t("title"), L, () => {
         para(t("tagline"), inner, "tagline");
         if (menuButton(t("play"), true, "play")) showModeSelect();
         if (resumeSnap && menuButton(`${t("daily")} — ${t("resume")}`, false, "resume-daily")) resumeDaily(resumeSnap);
-        if (menuButton(t("daily") + (dailyDone ? " ✓" : ""), false, "daily")) setupDaily();
+        if (menuButton(t("daily") + dailyDone, false, "daily")) setupDaily();
         if (menuButton(`${t("journey")} — ${t("stage")} ${prog.journeyStage}`, false, "journey")) setupJourney(prog.journeyStage);
         if (menuButton(t("settings"), false, "settings")) show({ kind: "settings", back: { kind: "title" } });
         if (menuButton(t("help"), false, "help")) show({ kind: "help", back: { kind: "title" } });
@@ -336,6 +351,9 @@ function drawOverlay(L: Layout): void {
         if (menuButton(t("learn"), false, "learn")) startLearn();
         if (menuButton(t("journey"), false, "journey")) setupJourney(app.progression.journeyStage);
         if (menuButton(t("daily"), false, "daily")) setupDaily();
+        if (menuButton(t("weeklyBenches"), false, "weekly")) show({ kind: "weekly", page: 0 });
+        if (menuButton(t("seasonalBenches"), false, "seasonal")) show({ kind: "seasonal" });
+        if (menuButton(t("benchTournament"), false, "tournament")) showTournament();
         if (menuButton(t("practice"), false, "practice")) show({ kind: "practice" });
         if (menuButton(t("challenge"), false, "challenge")) show({ kind: "challenge" });
         if (menuButton(t("scores"), false, "scores")) showScores({ kind: "modes" });
@@ -343,25 +361,112 @@ function drawOverlay(L: Layout): void {
       }, showTitle);
       break;
     case "setup": {
-      let title: string, lines: (string | null)[], start: () => void;
-      if (o.setup === "journey") {
-        const stage = content.STAGES[(o.stage ?? 1) - 1]!;
-        title = `${t("journey")} — ${t("stage")} ${stage.index} (${t(stage.difficulty)})` + (stage.mastery ? ` — ${t("mastery")}` : "");
-        lines = [stage.mastery ? t("masteryStage") : null, `${t("goal")}: ${stage.goalScore}`, `${t("moves")}: ${stage.moveLimit}`, `${t("par")}: ${stage.par}`, `${t("expectedDuration")}: ~3 ${t("minutes")}`];
-        start = () => startJourney(stage.index);
-      } else {
-        const daily = content.dailySeed(new Date());
-        title = `${t("daily")} — ${daily.dayKey}`;
-        lines = [`${t("goal")}: ${t("score")}`, `${t("expectedDuration")}: ~5 ${t("minutes")}`];
-        start = startDaily;
-      }
+      const stage = content.STAGES[(o.stage ?? 1) - 1]!;
+      const title = `${t("journey")} — ${t("stage")} ${stage.index} (${t(stage.difficulty)})` + (stage.mastery ? ` — ${t("mastery")}` : "");
+      const lines = [stage.mastery ? t("masteryStage") : null, `${t("goal")}: ${stage.goalScore}`, `${t("moves")}: ${stage.moveLimit}`, `${t("par")}: ${stage.par}`, `${t("expectedDuration")}: ~3 ${t("minutes")}`];
       card("setup", title, L, () => {
         para(t("rulesSummary"), inner);
         for (const l of lines) if (l) ui.style(__l10nStyle("list-item")).paragraph(`• ${l}`, inner - 19.2);
         ui.style(__l10nStyle("ranked-line")).label(t("ranked"));
-        if (menuButton(t("start"), true, "start")) start();
+        if (menuButton(t("start"), true, "start")) startJourney(stage.index);
         if (menuButton(t("back"), false, "back")) showModeSelect();
       }, showModeSelect);
+      break;
+    }
+    case "calendar": {
+      const today = platform.currentDate(), currentMonth = dateKey(today).slice(0, 7);
+      const dates = dailyMonth(o.month, today);
+      const dayWidth = (inner - 18) / 7;
+      card("calendar", `${t("dailyCalendar")} · ${o.month}`, L, () => {
+        if (dates.length) ui.grid("calendar-days", () => {
+          for (const day of t("weekdayLabels").split("|")) ui.label(day);
+          for (let i = 0; i < ((dates[0]!.getUTCDay() + 6) % 7); i++) ui.label(" ");
+          for (const date of dates) {
+            const bench = dailyBench(date), cleared = clearBadge("daily", bench.key);
+            const cell = ui.style({ width: dayWidth, height: 44, padding: 0 }).id(`daily-${bench.key}`);
+            if (cell.button(`${date.getUTCDate()}${cleared ? " 🏆" : ""}`, { tooltip: bench.key })) {
+              show({ kind: "benchSetup", mode: "daily", bench, title: `${t("daily")} · ${bench.key}`, back: o });
+            }
+          }
+        }, { columns: Array.from({ length: 7 }, () => ({ fr: 1 })), width: inner, gap: 3 });
+        if (o.month >= currentMonth && menuButton(t("todayBench"), true, "today-bench")) startDaily(today);
+      }, showModeSelect, () => {
+        if (o.month > FIRST_DAILY_MONTH && menuButton(t("previousMonth"), false, "month-prev")) setupDaily(changeMonth(o.month, -1));
+        if (o.month < currentMonth && menuButton(t("nextMonth"), false, "month-next")) setupDaily(changeMonth(o.month, 1));
+        if (menuButton(t("back"), false, "back")) showModeSelect();
+      });
+      break;
+    }
+    case "weekly": {
+      const first = o.page * 9;
+      const now = platform.currentDate();
+      card("weekly", t("weeklyBenches"), L, () => {
+        para(`${t("weekOf", { date: weekKey(now) })} · ${t("benchCount", { n: WEEKLY_BENCH_COUNT })}`, inner);
+        const ranges = Array.from({ length: Math.ceil(WEEKLY_BENCH_COUNT / 9) }, (_, i) =>
+          `${i * 9 + 1}–${Math.min(i * 9 + 9, WEEKLY_BENCH_COUNT)}`);
+        const page = ui.id("weekly-page").select(t("weeklyBenches"), o.page, ranges);
+        if (page !== o.page) show({ kind: "weekly", page });
+        for (let i = first; i < Math.min(first + 9, WEEKLY_BENCH_COUNT); i++) {
+          const bench = weeklyBench(now, i);
+          const title = t("benchNumber", { n: i + 1 });
+          if (menuButton(`${title} · ${bench.goalScore}${clearBadge("weekly", bench.key)}`, false, `weekly-${i}`)) {
+            show({ kind: "benchSetup", mode: "weekly", bench, title, back: o });
+          }
+        }
+      }, showModeSelect, () => {
+        if (first > 0 && menuButton(t("previousBenches"), false, "weekly-prev")) show({ kind: "weekly", page: o.page - 1 });
+        if (first + 9 < WEEKLY_BENCH_COUNT && menuButton(t("nextBenches"), false, "weekly-next")) show({ kind: "weekly", page: o.page + 1 });
+        if (menuButton(t("back"), false, "back")) showModeSelect();
+      });
+      break;
+    }
+    case "seasonal": {
+      const series = seasonalSeries(platform.currentDate());
+      card("seasonal", t(series.name), L, () => {
+        series.benches.forEach((bench, i) => {
+          const title = t("benchNumber", { n: i + 1 });
+          const rules = bench.clearGoal ? clearGoalText(bench.clearGoal) : "";
+          if (menuButton(`${title} · ${rules}${clearBadge("seasonal", bench.key)}`, false, `seasonal-${i}`)) {
+            show({ kind: "benchSetup", mode: "seasonal", bench, title, back: o });
+          }
+        });
+        if (menuButton(t("back"), false, "back")) showModeSelect();
+      }, showModeSelect);
+      break;
+    }
+    case "benchSetup": {
+      const back = (): void => show(o.back, "menu");
+      const { bench, mode } = o;
+      card("bench-setup", o.title, L, () => {
+        ui.label(`${t("goal")} · ${bench.goalScore}`);
+        ui.label(`${t("moves")} · ${bench.moveLimit}`);
+        if (bench.clearGoal) para(clearGoalText(bench.clearGoal), inner);
+        if (mode === "daily" && clearBadge(mode, bench.key)) ui.label(`🏆 ${t("dailyCalendar")}`);
+        if (menuButton(t("start"), true, "start")) {
+          if (mode === "daily") startDaily(new Date(`${bench.key}T00:00:00Z`));
+          else startBench(mode, bench);
+        }
+        if (menuButton(t("back"), false, "back")) back();
+      }, back);
+      break;
+    }
+    case "tournament": {
+      const back = (): void => show(o.back, o.back?.kind === "results" ? "results" : "menu");
+      const bench = tournamentBench(platform.currentDate());
+      card("tournament", t("benchTournament"), L, () => {
+        para(`${bench.key} · ${t("moves")} ${bench.moveLimit}`, inner);
+        if (menuButton(t("start"), true, "tournament-start")) startTournament();
+        if (platform.signedIn() && menuButton(t(o.friendsOnly ? "globalBoard" : "friendsBoard"), false, "board-scope")) {
+          showTournament(!o.friendsOnly, o.back);
+        }
+        ui.style(__l10nStyle("section-title")).heading(t(o.friendsOnly ? "friendsBoard" : "globalBoard"));
+        const board = app.tournamentBoard;
+        if (board?.length) {
+          ui.grid("weekly-ranks", () => {
+            for (const e of board) for (const value of [String(e.rank), displayName(e.name), String(e.score)]) ui.label(value);
+          }, { columns: ["auto", { fr: 1 }, "auto"], width: inner, gap: 5 });
+        } else ui.label(t(board === null ? "boardUnavailable" : board ? "noBenchScores" : "boardLoading"));
+      }, back, () => { if (menuButton(t("back"), false, "back")) back(); });
       break;
     }
     case "practice":
@@ -420,9 +525,13 @@ function drawOverlay(L: Layout): void {
       const sess = app.session!;
       const s = sess.state;
       const b = s.breakdown;
-      card("results", o.won ? t("stageClear") : t("gameOver"), L, () => {
-        ui.style(__l10nStyle("reason")).paragraph(`${t("reason")}: ${reasonText(s.terminalReason)}`, inner);
-        ui.style(__l10nStyle("reason")).label(`${t("journey")}: ${t("stage")} ${app.progression.journeyStage} / ${content.STAGES.length}`);
+      card("results", sess.mode === "tournament" ? t("benchTournament") : o.won ? t("stageClear") : t("gameOver"), L, () => {
+        if (sess.mode !== "tournament" || s.terminalReason === "no-piece-fits") {
+          ui.style(__l10nStyle("reason")).paragraph(`${t("reason")}: ${reasonText(s.terminalReason)}`, inner);
+        }
+        if (s.clearGoal) ui.style(__l10nStyle("reason")).paragraph(clearGoalText(s.clearGoal, { ...s.clearKinds, combo: s.bestCombo }), inner);
+        if (sess.mode === "journey") ui.style(__l10nStyle("reason")).label(`${t("journey")}: ${t("stage")} ${app.progression.journeyStage} / ${content.STAGES.length}`);
+        if (sess.mode === "daily" && o.won && sess.meta.bench) ui.style(__l10nStyle("reason")).label(`🏆 ${t("dailyCalendar")}`);
         ui.style(__l10nStyle("big-score")).label(`${t("score")}: ${s.score}`);
         if (o.lb) ui.style(__l10nStyle("reason")).paragraph(ts(o.lb.key, o.lb.vars), inner);
         ui.style(__l10nStyle("section-title")).heading(t("breakdown"));
@@ -438,7 +547,12 @@ function drawOverlay(L: Layout): void {
         if (menuButton(t("playAgain"), true, "again")) playAgain();
         const meta = sess.meta as { stage?: number };
         if (sess.mode === "journey" && o.won && (meta.stage ?? 0) < content.STAGES.length && menuButton(t("nextStage"), false, "next")) setupJourney(app.progression.journeyStage);
-        if (menuButton(t("scores"), false, "scores")) showScores(o);
+        if (sess.mode === "daily" && sess.meta.bench && menuButton(t("dailyCalendar"), false, "back-calendar")) setupDaily(sess.meta.bench.slice(0, 7));
+        if (sess.mode === "weekly" && menuButton(t("weeklyBenches"), false, "back-weekly")) show({ kind: "weekly", page: Math.floor((Number(sess.meta.bench.split(":")[1]) - 1) / 9) }, "menu");
+        if (sess.mode === "seasonal" && menuButton(t("seasonalBenches"), false, "back-seasonal")) show({ kind: "seasonal" }, "menu");
+        if (sess.mode === "tournament") {
+          if (menuButton(t("benchTournament"), false, "back-tournament")) showTournament(false, o);
+        } else if (menuButton(t("scores"), false, "scores")) showScores(o);
         if (menuButton(t("backToTitle"), false, "title")) endToTitle();
       });
       break;

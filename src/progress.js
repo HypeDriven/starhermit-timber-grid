@@ -9,12 +9,12 @@ export const SAVE_VERSION = 1;
 
 /**
  * @typedef {{ journeyStage: number, journeyBest: Record<string, any>, bests: Record<string, any>,
- *   achievements: Record<string, number>, totalScore: number, gamesPlayed: number }} Progression
+ *   achievements: Record<string, number>, benchClears: Record<string, { score: number }>, totalScore: number, gamesPlayed: number }} Progression
  */
 
 /** @returns {Progression} */
 export function defaultProgression() {
-  return { journeyStage: 1, journeyBest: {}, bests: {}, achievements: {}, totalScore: 0, gamesPlayed: 0 };
+  return { journeyStage: 1, journeyBest: {}, bests: {}, achievements: {}, benchClears: {}, totalScore: 0, gamesPlayed: 0 };
 }
 
 /** FNV-1a over the JSON, as the browser build checksummed its save. */
@@ -41,6 +41,7 @@ export function normalizeProgression(p) {
     journeyBest: obj(p.journeyBest),
     bests: obj(p.bests),
     achievements: obj(p.achievements),
+    benchClears: obj(p.benchClears),
     totalScore: Math.max(0, Number(p.totalScore) || 0),
     gamesPlayed: Math.max(0, Number(p.gamesPlayed) || 0),
   };
@@ -76,6 +77,7 @@ export function mergeProgression(a, b) {
     journeyBest: bestOf(a.journeyBest, b.journeyBest),
     bests: bestOf(a.bests, b.bests),
     achievements,
+    benchClears: bestOf(a.benchClears, b.benchClears),
     totalScore: Math.max(a.totalScore || 0, b.totalScore || 0),
     gamesPlayed: Math.max(a.gamesPlayed || 0, b.gamesPlayed || 0),
   };

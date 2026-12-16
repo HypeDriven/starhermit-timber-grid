@@ -10,6 +10,7 @@ const NAMES = [
   "piece-select", "place-thunk", "place-heavy", "invalid-buzz", "line-clear", "clear-double", "clear-triple",
   "combo-rise", "combo-high", "undo-swipe", "pause-tick", "game-over", "win-fanfare",
 ] as const;
+export const SFX_ASSETS = NAMES.map((name) => `sfx/${name}.opus`);
 type Name = (typeof NAMES)[number];
 const clips = new Map<Name, AudioClip>();
 

@@ -7,17 +7,18 @@ import { withLanguageRender as __l10nRender } from "./l10n/menu.ts";
 // setup → active ↔ paused → results; the rules, content and session layer
 // are the shared src/rules.js, src/content.js and src/session.js. Screens
 // are starhermit:ui (screens.ts), the bench starhermit:scene (render.ts).
-import { frame, levelSettings, onRender, onResume, onStart, onSuspend, onUpdate, preferences, onPreferencesChange } from "starhermit:engine";
+import { files, frame, levelSettings, onRender, onResume, onStart, onSuspend, onUpdate, preferences, onPreferencesChange, setReady } from "starhermit:engine";
 import { onAction, onPointerButton, onPointerMove, onTouch, vibrate } from "starhermit:input";
 import * as ui from "starhermit:ui";
 import { onSessionEnded } from "starhermit:platform";
 import { saves } from "starhermit:storage";
 import * as rules from "../src/rules.js";
 import * as content from "../src/content.js";
+import { dailyBench, dateKey, tournamentBench, weekKey } from "../src/benches.js";
 import * as sessionMod from "../src/session.js";
 import * as render from "./render.ts";
 import { lookFor } from "./quality.ts";
-import { loadSfx, sfx, startAmbience, stopAmbience } from "./audio.ts";
+import { loadSfx, sfx, startAmbience, stopAmbience, SFX_ASSETS } from "./audio.ts";
 import * as platform from "./platform.ts";
 import { t, ts } from "./i18n.ts";
 import { setStyle } from "./style.ts";
@@ -45,6 +46,7 @@ export const app = {
   elapsedBase: 0,
   toast: null as { text: string; until: number } | null,
   hostedBoard: null as { rank: number; score: number; name: string }[] | null,
+  tournamentBoard: undefined as { rank: number; score: number; name: string }[] | null | undefined,
 };
 
 // ------------------------------------------------------------------ utilities
@@ -65,7 +67,12 @@ export function show(overlay: Overlay | null, screen?: typeof app.screen): void 
 }
 
 // ------------------------------------------------------------------ boot
-onStart(() => {
+let loadingProgress: number | null = 0;
+onStart(async () => {
+  setReady(false, { label: "Timber Grid" });
+  await files.fetch(["assets/ui-style.json", ...SFX_ASSETS], ({ loadedBytes, totalBytes }) => {
+    loadingProgress = totalBytes > 0 ? loadedBytes / totalBytes : 1;
+  });
   showCursor();
   platform.initPlatform();
   app.settings = platform.loadSettings();
@@ -80,6 +87,8 @@ onStart(() => {
   render.setTheme(activeTheme());
   platform.funnelEvent("start");
   showTitle();
+  loadingProgress = null;
+  setReady(true);
 });
 onPreferencesChange((p) => render.setReducedMotion(p.reducedMotion));
 platform.onProgressMerged(() => {
@@ -129,10 +138,32 @@ export function startJourney(stageIndex: number): void {
     meta: { stage: stage.index, theme: stage.theme },
   });
 }
-export function setupDaily(): void { show({ kind: "setup", setup: "daily" }, "menu"); }
-export function startDaily(): void {
-  const daily = content.dailySeed(new Date());
-  startSession({ mode: "daily", seed: daily.seed, opts: { allowUndo: false }, meta: { dayKey: daily.dayKey } });
+export function setupDaily(month = dateKey(platform.currentDate()).slice(0, 7)): void {
+  show({ kind: "calendar", month }, "menu");
+}
+export function startDaily(date: Date): void {
+  const saved = loadDailySnapshot(date);
+  if (saved) { resumeDaily(saved); return; }
+  startBench("daily", dailyBench(date));
+}
+type Bench = ReturnType<typeof dailyBench>;
+export function startBench(mode: "daily" | "weekly" | "seasonal" | "tournament", bench: Bench): void {
+  const { seed, goalScore, moveLimit, opening, clearGoal, playThrough } = bench;
+  startSession({ mode, seed,
+    opts: { goalScore, moveLimit, opening, clearGoal, playThrough, allowUndo: false },
+    meta: { bench: bench.key, theme: bench.theme, ...(mode === "daily" ? { dayKey: bench.key } : {}) },
+  });
+}
+export function showTournament(friendsOnly = false, back: Overlay | null = { kind: "modes" }): void {
+  const overlay: Overlay = { kind: "tournament", friendsOnly, back };
+  app.tournamentBoard = undefined;
+  show(overlay, "menu");
+  void platform.getTournamentBoard(friendsOnly).catch(() => null).then((scores) => {
+    if (app.overlay === overlay) app.tournamentBoard = scores;
+  });
+}
+export function startTournament(): void {
+  startBench("tournament", tournamentBench(platform.currentDate()));
 }
 export function startPractice(d: { id: string }): void {
   startSession({
@@ -199,7 +230,7 @@ export function restartRound(): void {
   if (!s) return;
   startSession({
     mode: s.mode, seed: s.state.seed,
-    opts: { moveLimit: s.state.moveLimit, goalScore: s.state.goalScore, allowUndo: s.allowUndo },
+    opts: sessionMod.roundOptions(s),
     meta: s.meta,
   });
   platform.funnelEvent("retry");
@@ -209,7 +240,7 @@ export function playAgain(): void {
   if (!s) return;
   startSession({
     mode: s.mode, seed: s.mode === "practice" ? Math.floor(Math.random() * 0x7fffffff) : s.state.seed,
-    opts: { moveLimit: s.state.moveLimit, goalScore: s.state.goalScore, allowUndo: s.allowUndo },
+    opts: sessionMod.roundOptions(s),
     meta: s.meta,
   });
   platform.funnelEvent("retry");
@@ -219,10 +250,16 @@ export function objectiveText(): string {
   const s = app.session?.state;
   if (!s) return "";
   const parts: string[] = [];
-  if (s.goalScore !== null) parts.push(`${t("goal")}: ${s.goalScore}`);
+  if (s.goalScore !== null && !s.playThrough) parts.push(`${t("goal")}: ${s.goalScore}`);
+  if (s.clearGoal) parts.push(clearGoalText(s.clearGoal, { ...s.clearKinds, combo: s.bestCombo }));
   if (s.moveLimit !== null) parts.push(`${t("moves")}: ${Math.max(0, s.moveLimit - s.placedCount)}`);
   if (!parts.length) parts.push(t("rulesSummary"));
   return parts.join(" · ");
+}
+
+export function clearGoalText(goal: NonNullable<Session["state"]["clearGoal"]>, progress?: Record<string, number>): string {
+  const labels: Record<string, string> = { rows: "clearRows", cols: "clearColumns", regions: "clearRegions", combo: "clearCombo" };
+  return Object.entries(goal).map(([kind, n]) => t(labels[kind]!, { n: progress ? `${progress[kind] ?? 0}/${n}` : String(n) })).join(" · ");
 }
 
 export function pauseGame(): void {
@@ -369,14 +406,26 @@ export function doUndo(): void {
 
 export function showHint(): void {
   if (!app.session || app.screen !== "active") return;
-  const actions = rules.legalActions(app.session.state);
+  const state = app.session.state;
+  if (app.session.mode === "tournament") return;
+  const actions = rules.legalActions(state);
   const a = actions.find((x: { pieceIndex: number; anchors: unknown[] }) => x.pieceIndex === app.selectedPiece && x.anchors.length)
     ?? actions.find((x: { anchors: unknown[] }) => x.anchors.length);
   if (!a) { sfx.invalid(); return; }
-  app.selectedPiece = a.pieceIndex;
-  app.cursor = [a.anchors[0]![0]!, a.anchors[0]![1]!];
+  let choice = a, cursor = a.anchors[0]!;
+  if (state.opening) {
+    const snapshot = rules.serialize(state);
+    let best = -1;
+    for (const action of actions) for (const anchor of action.anchors) {
+      const fork = rules.deserialize(snapshot);
+      rules.applyPlace(fork, action.pieceIndex, anchor[0]!, anchor[1]!);
+      if (fork.score > best) { best = fork.score; choice = action; cursor = anchor; }
+    }
+  }
+  app.selectedPiece = choice.pieceIndex;
+  app.cursor = [cursor[0]!, cursor[1]!];
   updateGhost();
-  announce(`${t("hint")}: ${a.shapeId} @ ${a.anchors[0]![0]! + 1},${a.anchors[0]![1]! + 1}`);
+  announce(`${t("hint")}: ${choice.shapeId} @ ${cursor[0]! + 1},${cursor[1]! + 1}`);
 }
 
 export function fitBoard(): void { render.resetCamera(); }
@@ -397,13 +446,15 @@ function finishRound(): void {
   if (won) sfx.win(); else sfx.gameOver();
   announce(t("announceOver", { reason: reasonText(s.terminalReason), score: s.score }));
 
-  const meta = sess.meta as { stage?: number; dayKey?: string; challenge?: string };
+  const meta = sess.meta as { stage?: number; dayKey?: string; challenge?: string; bench?: string };
   const prog = platform.loadProgression();
   prog.gamesPlayed++;
   prog.totalScore += s.score;
-  const bestKey = sess.mode + (meta.stage ? ":" + meta.stage : "") + (meta.dayKey ? ":" + meta.dayKey : "") + (meta.challenge ? ":" + meta.challenge : "");
+  const bestSuffix = meta.bench ?? meta.stage ?? meta.dayKey ?? meta.challenge;
+  const bestKey = bestSuffix != null ? `${sess.mode}:${bestSuffix}` : sess.mode;
   const prevBest = prog.bests[bestKey] as { score: number } | undefined;
   if (!prevBest || prevBest.score < s.score) prog.bests[bestKey] = { score: s.score, at: Date.now(), dayKey: meta.dayKey };
+  if (won && sess.mode !== "tournament" && meta.bench && s.score > (prog.benchClears[bestKey]?.score ?? -1)) prog.benchClears[bestKey] = { score: s.score };
   let unlockJourney20 = false;
   if (sess.mode === "journey" && won && meta.stage === prog.journeyStage && prog.journeyStage < content.STAGES.length) {
     prog.journeyStage++;
@@ -414,7 +465,7 @@ function finishRound(): void {
   app.progression = platform.loadProgression();
 
   if (sess.mode === "daily") {
-    clearDailySnapshot();
+    platform.storeRemove(meta.bench ? `dailySnapshot:${meta.dayKey}` : "dailySnapshot");
     platform.trackPlayDay(meta.dayKey!);
   }
   if (sess.ranked) {
@@ -431,9 +482,12 @@ function finishRound(): void {
 
   // Signed in, a ranked round also posts its score to the StarHermit
   // high-score board; the results line fills in with the player's rank there.
-  const results: Overlay = { kind: "results", won, lb: sess.ranked && platform.signedIn() ? { key: "leaderboardPosting" } : null };
+  const tournament = sess.mode === "tournament";
+  const eligible = sess.ranked && platform.signedIn() && (!tournament || meta.bench === weekKey(platform.currentDate()));
+  const results: Overlay = { kind: "results", won, lb: eligible ? { key: "leaderboardPosting" } : null };
   if (results.kind === "results" && results.lb) {
-    platform.postLeaderboard(s.score).then((r) => {
+    const posting = tournament ? platform.postTournament(s.score, meta.bench!, tournamentMoves(sess)) : platform.postLeaderboard(s.score);
+    posting.then((r) => {
       results.lb = !r.posted ? { key: "leaderboardNotPosted" } : r.rank ? { key: "leaderboardRank", vars: { rank: r.rank } } : { key: "leaderboardPosted" };
     }, () => { results.lb = { key: "leaderboardNotPosted" }; });
   }
@@ -441,16 +495,25 @@ function finishRound(): void {
   render.setGhost(null);
 }
 
+function tournamentMoves(sess: Session): { pieceIndex: number; row: number; col: number }[] {
+  const log: { type: string; pieceIndex: number; row: number; col: number }[] = sess.log;
+  return log.filter((move) => move.type === "place").map(({ pieceIndex, row, col }) => ({ pieceIndex, row, col }));
+}
+
 // Daily snapshot persistence for a resume after leaving.
-function saveDailySnapshot(): void { platform.storeSet("dailySnapshot", sessionMod.snapshot(app.session!)); }
-export function loadDailySnapshot(): ReturnType<typeof sessionMod.snapshot> | null {
-  const snap = platform.storeGet<ReturnType<typeof sessionMod.snapshot> | null>("dailySnapshot", null);
-  const daily = content.dailySeed(new Date());
+function saveDailySnapshot(): void {
+  const sess = app.session!;
+  const key = sess.meta.bench ? `dailySnapshot:${sess.meta.dayKey}` : "dailySnapshot";
+  platform.storeSet(key, sessionMod.snapshot(sess));
+}
+export function loadDailySnapshot(date = platform.currentDate()): ReturnType<typeof sessionMod.snapshot> | null {
+  const day = dateKey(date);
+  const snap = platform.storeGet<ReturnType<typeof sessionMod.snapshot> | null>(`dailySnapshot:${day}`, null) ??
+    platform.storeGet<ReturnType<typeof sessionMod.snapshot> | null>("dailySnapshot", null);
   const meta = snap?.meta as { dayKey?: string } | undefined;
-  if (!snap || !meta || meta.dayKey !== daily.dayKey || snap.state.status !== "active") return null;
+  if (!snap || !meta || meta.dayKey !== day || snap.state.status !== "active") return null;
   return snap;
 }
-function clearDailySnapshot(): void { platform.storeRemove("dailySnapshot"); }
 
 // ------------------------------------------------------------------ settings
 export function setSetting<K extends keyof typeof app.settings>(key: K, value: (typeof app.settings)[K]): void {
@@ -543,11 +606,22 @@ export function trayPress(i: number): void {
 
 // ------------------------------------------------------------------ frame
 onUpdate((dt) => {
+  if (loadingProgress !== null) return;
   applyLook();
   render.update(dt);
   if (app.toast && performance.now() > app.toast.until) app.toast = null;
 });
-onRender(__l10nRender(() => { drawScreens(); }));
+onRender(__l10nRender(() => {
+  const progress = loadingProgress;
+  if (progress === null) {
+    drawScreens();
+    return;
+  }
+  ui.place("loading", "center", () => ui.column("loading-content", () => {
+    ui.heading("Timber Grid");
+    ui.progress(progress, 200);
+  }, { spacing: 8, align: "center" }));
+}));
 
 // localization-runtime:menu
 import { installLanguageMenu as __installLanguageMenu } from "./l10n/menu.ts";

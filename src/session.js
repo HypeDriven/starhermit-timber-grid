@@ -5,7 +5,7 @@ import * as rules from './rules.js';
 let cmdCounter = 0;
 
 /**
- * @param {{ seed: number, mode: string, opts?: { moveLimit?: number | null, goalScore?: number | null, allowUndo?: boolean }, meta?: Record<string, any> }} cfg
+ * @param {{ seed: number, mode: string, opts?: { moveLimit?: number | null, goalScore?: number | null, allowUndo?: boolean, opening?: { board: number[], trays: string[][] }, clearGoal?: { rows?: number, cols?: number, regions?: number, combo?: number }, playThrough?: boolean }, meta?: Record<string, any> }} cfg
  */
 export function createSession({ seed, mode, opts = {}, meta = {} }) {
   const state = rules.createState(seed, opts);
@@ -13,7 +13,7 @@ export function createSession({ seed, mode, opts = {}, meta = {} }) {
     id: `s-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`,
     mode, // 'learn' | 'journey' | 'daily' | 'practice' | 'challenge'
     meta, // stage index, challenge id, difficulty, day key...
-    ranked: mode === 'daily' || mode === 'journey' || mode === 'challenge',
+    ranked: ['daily', 'journey', 'challenge', 'tournament'].includes(mode),
     state,
     undoStack: [], // serialized states (practice relaxed only)
     allowUndo: opts.allowUndo !== false && !((mode === 'daily') || (mode === 'challenge')),
@@ -64,13 +64,19 @@ export function snapshot(session) {
 }
 
 export function restore(snap) {
-  const session = createSession({ seed: snap.state.seed, mode: snap.mode, opts: {
-    moveLimit: snap.state.moveLimit, goalScore: snap.state.goalScore,
-  }, meta: snap.meta });
+  const session = createSession({ seed: snap.state.seed, mode: snap.mode, opts: snap.state, meta: snap.meta });
   session.id = snap.id;
   session.state = rules.deserialize(snap.state);
   session.log = snap.log.slice();
   return session;
+}
+
+export function roundOptions(session) {
+  const { moveLimit, goalScore, opening, clearGoal, playThrough } = session.state;
+  return {
+    moveLimit, goalScore, allowUndo: session.allowUndo,
+    ...(opening ? { opening } : {}), ...(clearGoal ? { clearGoal } : {}), ...(playThrough ? { playThrough } : {}),
+  };
 }
 
 // Replay envelope per spec: schema version, build/content version, seed,
@@ -84,7 +90,7 @@ export function replayEnvelope(session, contentVersion) {
     mode: session.mode,
     meta: session.meta,
     seed: session.state.seed,
-    opts: { moveLimit: session.state.moveLimit, goalScore: session.state.goalScore },
+    opts: roundOptions(session),
     startedAt: session.startedAt,
     commands: session.log.filter(c => c.type === 'place'),
     initialHash: null, // filled below

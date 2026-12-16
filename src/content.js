@@ -1,7 +1,7 @@
 // Timber Grid — versioned content: themes, journey stages, tutorials, daily seed.
 import { mulberry } from './rules.js';
 
-export const CONTENT_VERSION = 1;
+export const CONTENT_VERSION = 2;
 
 // Five original visual themes.
 export const THEMES = [

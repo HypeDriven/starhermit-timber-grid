@@ -37,6 +37,12 @@ test('normalize repairs missing and mistyped fields', () => {
   assert.equal(p.totalScore, 0);
 });
 
+test('daily trophies remain separate from legacy best scores and merge by date', () => {
+  const a = { bests: { 'daily:2026-12-01': { score: 900 } }, benchClears: { 'daily:2026-12-02': { score: 330 } } };
+  const b = { benchClears: { 'daily:2026-12-02': { score: 355 }, 'daily:2026-12-03': { score: 361 } } };
+  assert.deepEqual(mergeProgression(a, b).benchClears, { 'daily:2026-12-02': { score: 355 }, 'daily:2026-12-03': { score: 361 } });
+});
+
 test('browser settings: kept where the game still has them, the runtime-owned ones dropped', () => {
   assert.equal(migrateBrowserSetting('theme', 'ember'), 'ember');
   assert.equal(migrateBrowserSetting('leftHanded', true), true);

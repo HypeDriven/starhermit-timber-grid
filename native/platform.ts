@@ -11,7 +11,7 @@
 //   progress, funnel events) are `storage`;
 // - ranked scores go to the high-score board through score-script.js
 //   (leaderboards.submitScore).
-import { inviteLink as fetchInviteLink, leaderboards, onPlayerChange, player, profile } from "starhermit:platform";
+import { inviteLink as fetchInviteLink, leaderboards, onPlayerChange, player, profile, serverNow, serverTime } from "starhermit:platform";
 import { saves, settings, storage } from "starhermit:storage";
 import type { JsonValue } from "starhermit:engine";
 import {
@@ -44,6 +44,7 @@ export function initPlatform(): void {
   lastSavedAt = cur?.savedAt ?? 0;
   refreshInvite();
   if (saves.state() === "foreign") migrateForeign();
+  void serverTime().catch(() => undefined);
 }
 saves.onStatus((_status, state) => {
   if (state === "foreign") migrateForeign();
@@ -158,6 +159,7 @@ function refreshInvite(): void {
 export function inviteLink(): string | null { return player() ? invite : null; }
 onPlayerChange(() => refreshInvite());
 export function signedIn(): boolean { return !!player(); }
+export function currentDate(): Date { return new Date(serverNow() ?? Date.now()); }
 
 // --- leaderboards ----------------------------------------------------------------------------
 export interface RankedEntry { mode: string; score: number; seed: number; dayKey?: string; stage?: number; at?: number; player?: string; [k: string]: unknown }
@@ -181,6 +183,21 @@ export async function postLeaderboard(score: number): Promise<{ posted: boolean;
     const r = await leaderboards.submitScore("high-score", score);
     return { posted: r.accepted, rank: r.rank };
   } catch { return { posted: false, rank: null }; }
+}
+
+export async function postTournament(score: number, week: string, moves: { pieceIndex: number; row: number; col: number }[]): Promise<{ posted: boolean; rank: number | null }> {
+  if (!player()) return { posted: false, rank: null };
+  try {
+    const r = await leaderboards.submitScore("bench-tournament", { score, evidence: { week, moves } });
+    return { posted: r.accepted, rank: r.rank };
+  } catch { return { posted: false, rank: null }; }
+}
+
+export async function getTournamentBoard(friendsOnly: boolean): Promise<{ rank: number; score: number; name: string }[] | null> {
+  const board = (await leaderboards.list()).find((b) => b.key === "bench-tournament");
+  if (!board) return [];
+  const r = await leaderboards.entries(board.id, { pageSize: 20, friendsOnly });
+  return r.items.map((e) => ({ rank: e.rank, score: e.score, name: e.displayName || e.username }));
 }
 
 /** The platform's high-score board (top 20, players by display name), or null. */

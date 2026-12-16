@@ -2,11 +2,88 @@
 // session commands, migration, fuzz, and golden sessions.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import * as rules from '../src/rules.js';
 import * as session from '../src/session.js';
 import * as content from '../src/content.js';
+import { dailyBench, dailyMonth, seasonalSeries, tournamentBench, tournamentScore,
+  validateBench, weekKey, weeklyBench, WEEKLY_BENCH_COUNT } from '../src/benches.js';
 
 function emptyBoard() { return new Array(rules.N * rules.N).fill(0); }
+
+test('weekly packs contain 108 distinct and winnable carved benches', () => {
+  const first = Date.UTC(2026, 11, 1);
+  const packKeys = new Set();
+  for (let weeks = 0; weeks < 104; weeks++) {
+    const date = new Date(first + weeks * 7 * 86_400_000);
+    const boards = Array.from({ length: WEEKLY_BENCH_COUNT }, (_, i) => weeklyBench(date, i));
+    const openings = boards.map((b) => b.opening.board.join('')).sort();
+    assert.equal(new Set(openings).size, WEEKLY_BENCH_COUNT);
+    const pack = openings.join(',');
+    assert.equal(packKeys.has(pack), false);
+    packKeys.add(pack);
+    for (const bench of boards) assert.ok(validateBench(bench), bench.key);
+  }
+});
+
+test('daily archive exposes only published dates and opens distinct authored boards', () => {
+  const first = Date.UTC(2026, 11, 1);
+  const benches = Array.from({ length: 365 }, (_, i) => dailyBench(new Date(first + i * 86_400_000)));
+  assert.equal(new Set(benches.map((b) => b.opening.board.join(''))).size, benches.length);
+  for (const bench of benches) assert.ok(validateBench(bench), bench.key);
+  assert.equal(dailyMonth('2026-12', new Date('2026-12-02T07:00:00Z')).length, 2);
+  assert.equal(dailyMonth('2026-11', new Date('2026-12-02T07:00:00Z')).length, 0);
+});
+
+test('seasonal objectives are achievable and round options survive retry and replay', () => {
+  for (const date of ['2026-12-02', '2027-03-01', '2027-06-01', '2027-09-01']) {
+    const { benches } = seasonalSeries(new Date(date));
+    assert.equal(benches.length, 3);
+    for (const bench of benches) {
+      assert.ok(validateBench(bench), bench.key);
+      const play = session.createSession({ seed: bench.seed, mode: 'seasonal', opts: { ...bench, allowUndo: false } });
+      for (const move of bench.solution) {
+        if (play.state.status === 'over') break;
+        assert.equal(session.execute(play, { ...move }).ok, true);
+      }
+      assert.ok(session.verifyReplay(session.replayEnvelope(play, 2)).ok);
+      const restored = session.restore(session.snapshot(play));
+      assert.deepEqual(restored.state.clearKinds, play.state.clearKinds);
+      const retry = rules.createState(bench.seed, session.roundOptions(restored));
+      assert.deepEqual(retry.board, bench.opening.board);
+    }
+  }
+});
+
+test('tournament requests share both trays and scores are replayed within their week', () => {
+  const monday = new Date('2026-12-07T00:00:00Z');
+  const sunday = new Date('2026-12-13T23:59:59Z');
+  assert.equal(weekKey(sunday), weekKey(monday));
+  const bench = tournamentBench(monday);
+  assert.equal(bench.key, weekKey(monday));
+  assert.deepEqual(tournamentBench(sunday), bench);
+  const state = rules.createState(bench.seed, bench);
+  const moves = [];
+  while (state.status === 'active') {
+    const { pieceIndex, anchors } = rules.legalActions(state).find((action) => action.anchors.length);
+    const [row, col] = anchors[0];
+    moves.push({ pieceIndex, row, col });
+    assert.ok(rules.applyPlace(state, pieceIndex, row, col).ok);
+    if (moves.length === 3 && state.status === 'active') assert.deepEqual(state.offer, bench.opening.trays[1]);
+  }
+  assert.equal(tournamentScore(bench.key, moves, +sunday), state.score);
+  assert.equal(tournamentScore(bench.key, moves, Date.parse('2026-12-14T00:00:00Z')), null);
+  assert.equal(tournamentScore(bench.key, [], +sunday), null);
+  const scope = { Date: undefined };
+  runInNewContext(readFileSync(new URL('../score-script.js', import.meta.url), 'utf8'), scope);
+  const submit = (score, now) => scope.game.onPlayerMessage({ now, message: { from: 'player', data: {
+    type: 'result', scores: { 'bench-tournament': score }, evidence: { week: bench.key, moves },
+  } } });
+  assert.equal(submit(state.score, +sunday).scores['bench-tournament'].player, state.score);
+  assert.equal(submit(state.score + 1, +sunday).scores['bench-tournament'], undefined);
+  assert.equal(submit(state.score, Date.parse('2026-12-14T00:00:00Z')).scores['bench-tournament'], undefined);
+});
 
 test('canPlace bounds and overlap', () => {
   const b = emptyBoard();

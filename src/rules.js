@@ -161,12 +161,14 @@ export function scorePlacement(placedCells, clearedCellCount, lineCount, comboSt
 
 export function createState(seed, opts = {}) {
   const rnd = mulberry(seed >>> 0);
+  const opening = opts.opening ?? null;
+  const firstOffer = drawOffer(rnd);
   const state = {
     version: RULES_VERSION,
     seed: seed >>> 0,
     tick: 0, // monotonically increasing turn number
-    board: new Array(N * N).fill(0),
-    offer: drawOffer(rnd),
+    board: opening ? opening.board.slice() : new Array(N * N).fill(0),
+    offer: opening?.trays[0]?.slice() ?? firstOffer,
     offerCounter: 1,
     score: 0,
     breakdown: { place: 0, clear: 0, multi: 0, combo: 0 },
@@ -181,6 +183,10 @@ export function createState(seed, opts = {}) {
     terminalReason: null,
     moveLimit: typeof opts.moveLimit === 'number' ? opts.moveLimit : null,
     goalScore: typeof opts.goalScore === 'number' ? opts.goalScore : null,
+    opening,
+    clearGoal: opts.clearGoal ?? null,
+    playThrough: opts.playThrough === true,
+    clearKinds: { rows: 0, cols: 0, regions: 0 },
     _rnd: rnd,
   };
   return state;
@@ -210,6 +216,7 @@ export function applyPlace(state, pieceIndex, row, col) {
   const lineCount = lines.rows.length + lines.cols.length + lines.regions.length;
   let clearedCells = [];
   if (lineCount > 0) {
+    for (const kind of Object.keys(state.clearKinds)) state.clearKinds[kind] += lines[kind].length;
     const set = clearCellSet(lines);
     clearedCells = [...set];
     for (const idx of set) state.board[idx] = 0;
@@ -232,17 +239,18 @@ export function applyPlace(state, pieceIndex, row, col) {
   state.offer[pieceIndex] = null;
   let replenished = false;
   if (state.offer.every(p => p === null)) {
-    state.offer = drawOffer(state._rnd);
+    const generated = drawOffer(state._rnd);
+    state.offer = state.opening?.trays[state.offerCounter]?.slice() ?? generated;
     state.offerCounter++;
     replenished = true;
   }
 
   // Terminal checks.
   if (state.moveLimit !== null && state.placedCount >= state.moveLimit) {
-    const won = state.goalScore === null || state.score >= state.goalScore;
+    const won = metGoal(state);
     state.status = 'over';
     state.terminalReason = won ? 'move-limit-goal-met' : 'move-limit-reached';
-  } else if (state.goalScore !== null && state.score >= state.goalScore) {
+  } else if (!state.playThrough && (state.goalScore !== null || state.clearGoal) && metGoal(state)) {
     state.status = 'over';
     state.terminalReason = 'goal-score-reached';
   } else {
@@ -262,6 +270,14 @@ export function applyPlace(state, pieceIndex, row, col) {
       status: state.status, terminalReason: state.terminalReason,
     },
   };
+}
+
+function metGoal(state) {
+  if (state.goalScore !== null && state.score < state.goalScore) return false;
+  const goal = state.clearGoal;
+  if (!goal) return true;
+  return state.bestCombo >= (goal.combo ?? 0) &&
+    Object.entries(state.clearKinds).every(([kind, n]) => n >= (goal[kind] ?? 0));
 }
 
 // --- serialization, hashing, replay ------------------------------------------
@@ -286,11 +302,15 @@ export function serialize(state) {
     terminalReason: state.terminalReason,
     moveLimit: state.moveLimit,
     goalScore: state.goalScore,
+    ...(state.opening ? { opening: state.opening } : {}),
+    ...(state.clearGoal ? { clearGoal: state.clearGoal, clearKinds: { ...state.clearKinds } } : {}),
+    ...(state.playThrough ? { playThrough: true } : {}),
   };
 }
 
 export function deserialize(data) {
-  const state = createState(data.seed, { moveLimit: data.moveLimit, goalScore: data.goalScore });
+  const state = createState(data.seed, data);
+  if (data.clearKinds) state.clearKinds = { ...data.clearKinds };
   // Rebuild the PRNG stream to the persisted position.
   const rnd = mulberry(data.seed >>> 0);
   for (let i = 0; i < data.offerCounter; i++) drawOffer(rnd);
@@ -317,9 +337,11 @@ export function deserialize(data) {
 // Stable FNV-1a hash of the serializable state for replay verification.
 export function hashState(state) {
   const s = serialize(state);
-  const str = JSON.stringify([s.tick, s.score, s.board.join(''), s.offer.map(o => o || '.').join(','),
+  const parts = [s.tick, s.score, s.board.join(''), s.offer.map(o => o || '.').join(','),
     s.breakdown.place, s.breakdown.clear, s.breakdown.multi, s.breakdown.combo,
-    s.comboStreak, s.placedCount, s.status, s.terminalReason || '']);
+    s.comboStreak, s.placedCount, s.status, s.terminalReason || ''];
+  if (s.clearGoal) parts.push(s.clearKinds, state.bestCombo);
+  const str = JSON.stringify(parts);
   let h = 0x811c9dc5;
   for (let i = 0; i < str.length; i++) {
     h ^= str.charCodeAt(i);
