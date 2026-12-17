@@ -4,7 +4,7 @@
 **Game index:** 7  
 **Genre:** Spatial puzzle  
 **Players:** 1 player; optional asynchronous score comparison  
-**Targets:** the StarHermit engine 1.62.0: natively in the StarHermit client and in desktop and mobile browsers through the engine's web runtime, landscape and portrait
+**Targets:** the StarHermit engine 1.71.0: natively in the StarHermit client and in desktop and mobile browsers through the engine's web runtime, landscape and portrait
 **Rendering direction:** a 3D bench on `starhermit:scene` (ported from three.js) under an immediate-mode `starhermit:ui` interface
 
 ## 1. Product vision
@@ -181,7 +181,7 @@ The subject is the active playfield at near-tabletop to room scale, framed so st
 
 ### Client modules
 
-The game is an engine script game: `starhermit.txt` names `engine.entry=native/main.ts`, `engine.version=1.62.0`, `engine.minor=62`, `engine.capabilities=platform,storage,clipboard`.
+The game is an engine script game: `starhermit.txt` names `engine.entry=native/main.ts`, `engine.version=1.71.0`, `engine.minor=70`, `engine.capabilities=platform,storage,clipboard`.
 
 - `src/rules.js`, `src/content.js`, `src/session.js`: pure deterministic rules (legality, scoring, seeded offers, replay hashes), versioned content (themes, 40 journey stages, challenges, tutorials, daily seed) and the command/undo/snapshot/replay-envelope layer — shared by the client, `server.js` and the Node tests, unchanged by the port.
 - `src/progress.js`: progression defaults, the two-device merge, and the migration of the browser build's cloud save and settings keys.
@@ -211,7 +211,7 @@ No module mutates rules state except through a validated session command; the re
 ## 6. StarHermit integration
 
 ### Packaging and launch
-- `npm run package` (`tools/package-web.mjs`, `starhermit package --web .`) writes the loader `index.html` (pinned to engine 1.62.0 on wiki.starhermit.com by hash) and `starhermit-files.json`; both are committed and regenerated after every change. `.starhermitignore` leaves `tests/`, `tools/` and `server.js` out of the package. The browser build (its `index.html`, the three.js vendor copy, `starhermit-sdk.js`, `sh-language.js`, `game-options.js`, `ui-scale.js`, `browser-guard.js`, `src/gpu-level.js` and its DOM modules) was removed; it can be recovered from commit ad21ccb. The browser build had no service worker.
+- `npm run package` (`tools/package-web.mjs`, `starhermit package --web .`) writes the loader `index.html` (pinned to engine 1.71.0 on wiki.starhermit.com by hash) and `starhermit-files.json`; both are committed and regenerated after every change. `.starhermitignore` leaves `tests/`, `tools/` and `server.js` out of the package. The browser build (its `index.html`, the three.js vendor copy, `starhermit-sdk.js`, `sh-language.js`, `game-options.js`, `ui-scale.js`, `browser-guard.js`, `src/gpu-level.js` and its DOM modules) was removed; it can be recovered from commit ad21ccb. The browser build had no service worker.
 - The runtime signs the player in from the launch (StarHermit client or the page's launch token); a guest sees "Sign in with StarHermit" on the title, which opens the runtime's Account dialog (`requestSignIn`). When the session ends, a toast says progress stays on this device.
 
 ### Identity, profile and preferences
@@ -285,9 +285,9 @@ The string tables include complete regional variants for `fr-BE`, `de-BE`, `en-S
 
 <!-- regional-localization:end -->
 
-## Engine 1.62.0
+## Engine 1.71.0
 
-Browser play uses the StarHermit 1.62.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks. Startup shows engine loading progress while fetching the interface styles and authored sounds, then opens the title screen.
+Browser play uses the StarHermit 1.71.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks. Startup shows engine loading progress while fetching the interface styles and authored sounds, then opens the title screen.
 
 The help screen replays through retained native UI while its contents, options, layout and key bindings are unchanged.
 
@@ -299,4 +299,4 @@ Higher graphics tiers use native per-object motion blur for moving pieces and ef
 
 On engine 1.53.0 and later, browser play through WebGL 2 compiles a frame's shader programs together and holds that frame until they are linked, blends skinned meshes in one pass, reuses the window pass's depth, and uses a hardware WebGL 2 context when WebGPU's adapter is software.
 
-On engine 1.62.0 (host API minor 62), slow devices get the engine's resolution and quality budget at the lowest graphics levels.
+On engine 1.71.0 (host API minor 70), slow devices get the engine's resolution and quality budget at the lowest graphics levels.
