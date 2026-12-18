@@ -12,7 +12,7 @@
     "metadataSource": "starhermit.txt",
     "createdAt": "2026-09-01T09:42:33.206623+00:00",
     "coverArtSource": "manifest",
-    "coverArtUpdatedAt": "2026-12-17T17:34:41.871759+00:00",
+    "coverArtUpdatedAt": "2026-12-18T20:23:02.35949+00:00",
     "submittedByUserId": "2712e04e-461b-4d23-81ae-e40b429128a8",
     "submittedByUsername": "starhermit",
     "hosting": {
@@ -22,9 +22,9 @@
       "pinnedCommitSha": null,
       "deployedCommitSha": null,
       "deployError": null,
-      "deployedAt": "2026-12-17T17:34:41.852029+00:00",
+      "deployedAt": "2026-12-18T20:23:02.337339+00:00",
       "externalLaunchUrl": null,
-      "engineVersion": "1.71.0",
+      "engineVersion": "1.72.0",
       "deployWarning": null
     },
     "description": "Fit wooden shapes onto a nine-by-nine board and clear full rows, columns, and three-by-three regions.",
@@ -36,10 +36,10 @@
     "links": [],
     "isDisabled": false
   },
-  "publishedAt": "2026-12-17T17:34:42.016Z",
-  "sourceCommit": "4351473a535dd34d2e018305fed85f20a0db29ef",
-  "bytesReceived": 1286892,
-  "archiveSha256": "7f47fbc1c7a57d3191406d451ec8d00d7dbcb2ea82d4f76fdd0249bf2de3741e",
+  "publishedAt": "2026-12-18T20:23:02.501Z",
+  "sourceCommit": "258221a0d20318ea4474813673b71e33693d980f",
+  "bytesReceived": 1286891,
+  "archiveSha256": "a5256c2becc369d1df0cb76a70fd49e9d834c058a81f317135bb1c445f276caf",
   "indexSha256": "7c302777b61e76f4c16d6262a78108c6449a2723103137e0c2016573bd1174c9",
   "result": {
     "staged": false,
@@ -48,10 +48,10 @@
     "clientPublished": true,
     "serverImageLoaded": false,
     "imageDigest": null,
-    "bytesReceived": 1286892,
+    "bytesReceived": 1286891,
     "mode": "replace",
     "filesRemoved": 0,
-    "engineVersion": "1.71.0",
+    "engineVersion": "1.72.0",
     "deployWarning": null
   },
   "liveVerification": {
